@@ -1,0 +1,7 @@
+# 一次性首次启动改密：在 tty1 出现登录提示前执行
+NAME=firstboot
+AFTER=boot-demo
+RESPAWN=no
+CONSOLE=yes
+EXEC=/usr/sbin/niuzi-firstboot
+STOP=

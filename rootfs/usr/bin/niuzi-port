@@ -1,0 +1,15 @@
+#!/bin/bash
+# NiuziOS 端口连通性检测（替代 telnet/nc 的运维友好封装）
+# 用法：niuzi-port <主机> <端口> [超时秒]
+set -u
+host="${1:?用法: niuzi-port <主机> <端口> [超时]}"
+port="${2:?缺少端口}"
+timeout="${3:-3}"
+
+if nc -z -w "$timeout" "$host" "$port" 2>/dev/null; then
+    printf '\033[1;32m[通]\033[0m %s:%s 可连接（%ss 超时）\n' "$host" "$port" "$timeout"
+    exit 0
+else
+    printf '\033[1;31m[不通]\033[0m %s:%s 无法连接\n' "$host" "$port"
+    exit 1
+fi

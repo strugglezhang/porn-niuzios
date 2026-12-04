@@ -1,0 +1,50 @@
+#!/bin/bash
+# NiuziOS 应用快速安装：封装常见服务器软件的 apk 包名
+# 用法：niuzi-app <类别|包名>
+#   niuzi-app list        列出可装的应用
+#   niuzi-app web         安装 Web 服务（nginx）
+#   niuzi-app db          安装数据库（sqlite/postgres/mariadb/redis）
+#   niuzi-app lang        安装脚本语言（python/perl/ruby/node）
+#   niuzi-app backup      安装备份工具（restic 等）
+#   niuzi-app <pkg>       透传给 apk add
+set -e
+
+case "${1:-}" in
+    list|--list|-l)
+        cat <<'EOF'
+可用类别：
+  web      nginx dnsmasq haproxy keepalived
+  db       sqlite postgresql mariadb redis
+  lang     python3 perl ruby nodejs lua
+  backup   restic borgbackup rclone
+  net      nfs-utils samba vsftpd
+  monitor  prometheus node-exporter
+也可直接给 apk 包名，例如：niuzi-app nginx
+EOF
+        ;;
+    web)
+        apk add nginx dnsmasq haproxy keepalived
+        ;;
+    db)
+        apk add sqlite postgresql mariadb redis
+        ;;
+    lang)
+        apk add python3 perl ruby nodejs lua5.4 lua5.4-libs
+        ;;
+    backup)
+        apk add restic borgbackup rclone
+        ;;
+    net)
+        apk add nfs-utils samba vsftpd
+        ;;
+    monitor)
+        apk add prometheus node-exporter
+        ;;
+    "")
+        echo "用法：niuzi-app list|web|db|lang|backup|net|monitor|<apk包名>" >&2
+        exit 1
+        ;;
+    *)
+        apk add "$@"
+        ;;
+esac

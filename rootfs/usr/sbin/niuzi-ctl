@@ -1,0 +1,78 @@
+#!/bin/bash
+# NiuziOS 服务管理：适配自研 niuzi-init 的 .svc 单元
+# 用法：
+#   niuzi-ctl list              列出所有服务及运行状态
+#   niuzi-ctl status <name>     查看某服务
+#   niuzi-ctl restart <name>    重启常驻服务
+#   niuzi-ctl stop <name>       停止服务
+#   niuzi-ctl enable <name>     启用（确保 .svc 存在即开机自启）
+SVC_DIR=/etc/niuzi/services
+
+list_services() {
+    printf '%-16s %-10s %-8s %s\n' "NAME" "RESPAWN" "STATUS" "EXEC"
+    for f in "$SVC_DIR"/*.svc; do
+        name=$(awk -F= '/^NAME=/{print $2}' "$f")
+        respawn=$(awk -F= '/^RESPAWN=/{print $2}' "$f")
+        proc=$(awk -F= '/^PROCNAME=/{print $2}' "$f")
+        [ -z "$proc" ] && proc=$(awk -F= '/^EXEC=/{print $2}' "$f" | awk '{print $1}' | xargs basename 2>/dev/null)
+        if pgrep -x "$proc" >/dev/null 2>&1 || pgrep -f "$proc" >/dev/null 2>&1; then
+            status="running"
+        else
+            status="stopped"
+        fi
+        exec=$(awk -F= '/^EXEC=/{print $2}' "$f")
+        printf '%-16s %-10s %-8s %s\n' "$name" "${respawn:-no}" "$status" "$exec"
+    done
+}
+
+find_svc() {
+    local name="$1"
+    local f
+    for f in "$SVC_DIR"/*.svc; do
+        awk -F= -v n="$name" '/^NAME=/{if($2==n) exit 0} END{exit 1}' "$f" && { echo "$f"; return 0; }
+    done
+    return 1
+}
+
+get_proc() {
+    local f="$1"
+    local p
+    p=$(awk -F= '/^PROCNAME=/{print $2}' "$f")
+    [ -z "$p" ] && p=$(awk -F= '/^EXEC=/{print $2}' "$f" | awk '{print $1}' | xargs basename 2>/dev/null)
+    echo "$p"
+}
+
+cmd="${1:-}"
+case "$cmd" in
+    list|ls)
+        list_services
+        ;;
+    status)
+        f=$(find_svc "$2") || { echo "未知服务: $2" >&2; exit 1; }
+        proc=$(get_proc "$f")
+        if pgrep -x "$proc" >/dev/null 2>&1 || pgrep -f "$proc" >/dev/null 2>&1; then
+            echo "$2: running (pid $(pgrep -f "$proc" | tr '\n' ' '))"
+        else
+            echo "$2: stopped"
+        fi
+        ;;
+    restart)
+        f=$(find_svc "$2") || { echo "未知服务: $2" >&2; exit 1; }
+        proc=$(get_proc "$f")
+        pkill -f "$proc" 2>/dev/null && echo "已发送终止信号，niuzi-init 将自动重生 $2" \
+            || echo "$2 当前未运行，将由 init 在下次评估时启动"
+        ;;
+    stop)
+        f=$(find_svc "$2") || { echo "未知服务: $2" >&2; exit 1; }
+        proc=$(get_proc "$f")
+        pkill -f "$proc" 2>/dev/null && echo "已停止 $2（常驻服务可能被 init 重生，持久禁用需移除 .svc）"
+        ;;
+    enable)
+        find_svc "$2" >/dev/null && echo "$2 已启用（.svc 存在即开机自启）" || echo "服务单元不存在: $2"
+        ;;
+    *)
+        echo "用法: niuzi-ctl list|status|restart|stop|enable <服务名>" >&2
+        echo "可用服务见: niuzi-ctl list" >&2
+        exit 1
+        ;;
+esac

@@ -1,0 +1,7 @@
+# 常驻系统日志：写入 /var/log/messages，崩溃由 init 自动重生
+NAME=syslog
+AFTER=boot-demo
+RESPAWN=yes
+EXEC=/sbin/syslogd -n -O /var/log/messages
+PROCNAME=syslogd
+STOP=

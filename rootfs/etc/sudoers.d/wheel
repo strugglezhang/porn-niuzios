@@ -1,0 +1,2 @@
+# NiuziOs：wheel 组成员可使用 sudo（visudo 编辑此文件）
+%wheel ALL=(ALL:ALL) ALL

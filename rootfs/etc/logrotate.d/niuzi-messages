@@ -1,0 +1,9 @@
+/var/log/messages {
+    weekly
+    rotate 4
+    size 10M
+    missingok
+    notifempty
+    compress
+    copytruncate
+}

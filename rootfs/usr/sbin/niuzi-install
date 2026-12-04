@@ -1,0 +1,111 @@
+#!/bin/sh
+# niuzi-install —— NiuziOs 发行版安装器（MBR+ESP，BIOS/UEFI 双引导）
+# 用法：niuzi-install /dev/vda
+set -eu
+
+DISK="${1:-}"
+[ -n "$DISK" ] || { echo "用法: niuzi-install <目标磁盘，如 /dev/vda>"; exit 1; }
+[ -b "$DISK" ] || { echo "错误: $DISK 不是块设备"; exit 1; }
+
+# 仅 nvme/mmc/loop 分区名带 p；virtio(vd)、xvd、sd、hd 都不带
+case "$DISK" in
+    /dev/nvme*|/dev/loop*|/dev/mmcblk*) P=p ;;
+    *) P= ;;
+esac
+ROOTPART="${DISK}${P}1"
+ESP="${DISK}${P}2"
+MNT=/mnt/target
+
+if [ -d /sys/firmware/efi ]; then
+    BOOT_MODE="UEFI"
+else
+    BOOT_MODE="BIOS"
+fi
+echo "==> 当前引导模式: $BOOT_MODE，目标将同时部署 UEFI 与 BIOS 引导文件"
+echo "==> [1/7] 警告：将清空 $DISK，3 秒后继续（Ctrl-C 取消）"
+sleep 3
+
+TOTAL_SECTORS=$(cat /sys/class/block/$(basename "$DISK")/size 2>/dev/null || echo 0)
+# 双引导最小需求：根分区 1046528 + ESP 262144 + 对齐预留，约 640MB
+if [ "$TOTAL_SECTORS" -lt 1310720 ]; then
+    echo "错误: 目标磁盘至少需要 640MB（当前 $((TOTAL_SECTORS / 2048))MB）" >&2
+    exit 1
+fi
+
+# 根分区在前占满，ESP(128MB) 放磁盘末尾，自适应任意大小磁盘
+ESP_SIZE=262144
+ROOT_START=2048
+ESP_START=$((TOTAL_SECTORS - ESP_SIZE))
+ROOT_SIZE=$((ESP_START - ROOT_START))
+
+echo "==> [2/7] 创建 MBR 分区表：可引导 Linux root(占满 $((ROOT_SIZE/2048))MB) + ESP(128MB)"
+sfdisk "$DISK" <<EOF
+label: dos
+unit: sectors
+
+start=${ROOT_START}, size=${ROOT_SIZE}, type=83, bootable
+start=${ESP_START}, size=${ESP_SIZE}, type=ef
+EOF
+partprobe "$DISK" 2>/dev/null || true
+sleep 1
+[ -b "$ESP" ] || { echo "错误: $ESP 未出现"; exit 1; }
+[ -b "$ROOTPART" ] || { echo "错误: $ROOTPART 未出现"; exit 1; }
+
+echo "==> [3/7] 格式化 ESP(FAT32) 与根分区(ext4)"
+mkfs.vfat -F32 -n NIUZIOS-EFI "$ESP"
+# 禁用 64bit/metadata_csum，保证 syslinux 6.04 能在 ext4 上读取内核
+mkfs.ext4 -q -F -L NIUZIOS -O ^64bit,^metadata_csum,^metadata_csum_seed "$ROOTPART"
+
+echo "==> [4/7] 挂载并拷贝当前 live 根文件系统"
+mkdir -p "$MNT"
+mount "$ROOTPART" "$MNT"
+mkdir -p "$MNT/proc" "$MNT/sys" "$MNT/dev" "$MNT/tmp" "$MNT/run" \
+         "$MNT/mnt" "$MNT/opt" "$MNT/root" "$MNT/home"
+mkdir -p "$MNT/boot/efi"
+mount "$ESP" "$MNT/boot/efi"
+
+for d in bin sbin etc usr lib lib64 var boot root home opt; do
+    [ -e "/$d" ] && cp -a "/$d" "$MNT/"
+done
+
+echo "==> [5/7] 生成 fstab 与 UEFI 可移动启动文件"
+cat > "$MNT/etc/fstab" <<EOF
+# /etc/fstab - NiuziInstall 生成
+$ROOTPART  /          ext4  rw,relatime  0  1
+$ESP       /boot/efi  vfat  defaults     0  2
+proc       /proc      proc  defaults     0  0
+sysfs      /sys       sysfs defaults     0  0
+EOF
+
+mkdir -p "$MNT/boot/efi/EFI/BOOT"
+cp "$MNT/boot/vmlinuz" "$MNT/boot/efi/EFI/BOOT/BOOTX64.EFI"
+
+echo "==> [6/7] 安装 UEFI 可移动引导与 BIOS extlinux"
+# extlinux 装在文件系统根目录，这是 syslinux 兼容性最好的经典布局
+# 磁盘引导 initramfs：按 LABEL 找根，适配 vda/sda/nvme 任意设备名
+niuzi-mkinitramfs "$MNT/boot/initramfs"
+mkdir -p "$MNT/boot/extlinux"
+cp /usr/share/syslinux/ldlinux.c32 "$MNT/" 2>/dev/null || true
+cp /usr/share/syslinux/libcom32.c32 "$MNT/" 2>/dev/null || true
+cp /usr/share/syslinux/libutil.c32 "$MNT/" 2>/dev/null || true
+cat > "$MNT/extlinux.conf" <<EOF
+DEFAULT niuzios
+PROMPT 0
+TIMEOUT 10
+
+LABEL niuzios
+  MENU LABEL NiuziOs BIOS - 咱老百姓自己的系统
+  KERNEL /boot/vmlinuz
+  INITRD /boot/initramfs
+  APPEND root=LABEL=NIUZIOS rw console=tty0 console=ttyS0,115200 quiet loglevel=3
+EOF
+extlinux -i "$MNT"
+dd if=/usr/share/syslinux/mbr.bin of="$DISK" bs=440 count=1 conv=notrunc status=none
+
+sync
+umount "$MNT/boot/efi"
+umount "$MNT"
+
+echo "==> [7/7] 安装完成"
+echo "    目标: $DISK  模式: MBR+ESP  BIOS+UEFI 双引导"
+echo "    移除安装介质后从 $ROOTPART 启动；root/niuzi 默认密码均为 niuzios"

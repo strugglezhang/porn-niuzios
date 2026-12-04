@@ -1,0 +1,3 @@
+NAME=niuzi-hello
+VERSION=1.0.0
+DESC=NiuziOs 示例 C 程序，验证包管理器安装链路

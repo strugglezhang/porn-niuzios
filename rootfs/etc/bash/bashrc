@@ -1,0 +1,2 @@
+# 系统级 bashrc：所有交互 shell 加载全局 NiuziOs 配置
+[ -f /etc/profile.d/niuzi-bash.sh ] && . /etc/profile.d/niuzi-bash.sh

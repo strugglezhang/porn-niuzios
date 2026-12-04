@@ -1,0 +1,44 @@
+#!/bin/bash
+# NiuziOS 一键安全加固：禁用 root 密码登录、关闭空密码、强化内核网络参数
+# 用法：niuzi-hardening
+set -e
+
+SSHD=/etc/ssh/sshd_config
+echo "==> 加固 SSH（保留当前密钥登录能力）"
+set_kv() {
+    local key="$1" val="$2"
+    if grep -qE "^#?\s*$key" "$SSHD"; then
+        sed -i "s|^#\?\s*$key.*|$key $val|" "$SSHD"
+    else
+        echo "$key $val" >> "$SSHD"
+    fi
+}
+set_kv PermitRootLogin prohibit-password
+set_kv PasswordAuthentication no
+set_kv PermitEmptyPasswords no
+set_kv X11Forwarding no
+set_kv ClientAliveInterval 300
+set_kv ClientAliveCountMax 2
+
+echo "==> 写入内核网络加固参数"
+cat > /etc/sysctl.d/99-niuzi-hardening.conf <<'EOF'
+net.ipv4.conf.all.rp_filter=1
+net.ipv4.conf.default.rp_filter=1
+net.ipv4.conf.all.accept_redirects=0
+net.ipv4.conf.all.send_redirects=0
+net.ipv4.icmp_echo_ignore_broadcasts=1
+net.ipv4.tcp_syncookies=1
+kernel.randomize_va_space=2
+fs.suid_dumpable=0
+EOF
+sysctl -p /etc/sysctl.d/99-niuzi-hardening.conf >/dev/null
+
+echo "==> 重启 SSH 服务"
+pkill -HUP sshd || rc-service sshd restart 2>/dev/null || true
+cat <<'TIP'
+
+加固完成。注意：
+  1. 密码登录已关闭，请确认已配置 SSH 公钥，否则将无法远程登录
+  2. root 只能用密钥登录
+  3. 可随时用 niuzi-doctor 复查
+TIP

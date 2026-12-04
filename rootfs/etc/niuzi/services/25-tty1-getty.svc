@@ -1,0 +1,9 @@
+# 图形控制台：虚拟机显示器/物理机屏幕上的登录终端
+NAME=tty1-getty
+# 排在所有服务（含 ntp）之后启动，确保清屏后无任何输出顶掉 login
+AFTER=ntp
+RESPAWN=yes
+CONSOLE=yes
+EXEC=/usr/sbin/tty1-getty
+PROCNAME=getty
+STOP=

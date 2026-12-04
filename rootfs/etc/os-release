@@ -1,0 +1,9 @@
+NAME="NiuziOs"
+ID=niuzios
+VERSION="1.0"
+VERSION_ID="1.0"
+PRETTY_NAME="NiuziOs 1.0 Server"
+BUILD_ID="2026.12"
+HOME_URL="local://niuzios"
+KERNEL="6.18.65-niuzios"
+SLOGAN="咱老百姓最好的系统"

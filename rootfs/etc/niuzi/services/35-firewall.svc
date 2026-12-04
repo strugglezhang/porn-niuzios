@@ -1,0 +1,6 @@
+# 一次性服务：开机加载 nftables 默认策略（AFTER=network，确保链路就绪）
+NAME=firewall
+AFTER=network
+RESPAWN=no
+EXEC=/usr/sbin/nft -f /etc/nftables.nft
+STOP=/usr/sbin/nft flush ruleset

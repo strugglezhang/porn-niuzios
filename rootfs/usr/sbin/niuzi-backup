@@ -1,0 +1,60 @@
+#!/bin/bash
+# NiuziOS 系统配置备份与恢复
+# 用法：
+#   niuzi-backup                 备份到默认路径 /var/backups/niuzi-<时间>.tar.gz
+#   niuzi-backup -o <文件>       备份到指定文件
+#   niuzi-backup -r <文件>       从备份恢复
+set -e
+
+BACKUP_DIRS=(
+    /etc
+    /root
+    /var/spool/cron
+    /etc/niuzi
+)
+
+usage() {
+    cat <<'EOF'
+用法:
+  niuzi-backup              备份系统配置（默认 /var/backups/）
+  niuzi-backup -o <文件>    备份到指定文件
+  niuzi-backup -r <文件>    从备份恢复（恢复前会再次确认）
+EOF
+}
+
+ACTION=backup
+OUT=""
+while getopts ":o:r:h" opt; do
+    case "$opt" in
+        o) ACTION=backup; OUT="$OPTARG" ;;
+        r) ACTION=restore; OUT="$OPTARG" ;;
+        h) usage; exit 0 ;;
+        *) usage; exit 1 ;;
+    esac
+done
+
+if [ "$ACTION" = "restore" ]; then
+    [ -f "$OUT" ] || { echo "备份文件不存在: $OUT" >&2; exit 1; }
+    echo "将从 $OUT 恢复系统配置，会覆盖现有 /etc 等目录"
+    read -rp "确认恢复？输入 YES 继续: " confirm
+    [ "$confirm" = "YES" ] || { echo "已取消"; exit 0; }
+    # 先备份当前配置，防止恢复出错
+    pre="/var/backups/pre-restore-$(date +%Y%m%d%H%M%S).tar.gz"
+    mkdir -p /var/backups
+    tar czf "$pre" /etc 2>/dev/null || true
+    tar xzf "$OUT" -C /
+    echo "恢复完成，恢复前配置已存于 $pre"
+    exit 0
+fi
+
+# 备份
+mkdir -p /var/backups
+[ -z "$OUT" ] && OUT="/var/backups/niuzi-$(date +%Y%m%d-%H%M%S).tar.gz"
+
+exist=()
+for d in "${BACKUP_DIRS[@]}"; do [ -e "$d" ] && exist+=("$d"); done
+
+tar czf "$OUT" "${exist[@]}" 2>/dev/null
+size=$(du -h "$OUT" | awk '{print $1}')
+echo "备份完成: $OUT ($size)"
+echo "包含: ${exist[*]}"

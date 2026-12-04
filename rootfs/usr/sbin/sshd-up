@@ -1,0 +1,6 @@
+#!/bin/sh
+# sshd 服务：准备特权目录、主机密钥，以前台模式交给 init 托管
+mkdir -p /run/sshd /root/.ssh
+chmod 700 /root/.ssh
+[ -f /etc/ssh/ssh_host_ed25519_key ] || ssh-keygen -A
+exec /usr/sbin/sshd -D -e -f /etc/ssh/sshd_config

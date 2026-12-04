@@ -1,0 +1,22 @@
+#!/bin/sh
+# NiuziOs DHCP 回调脚本（busybox udhcpc 调用）
+# 负责把 DHCP 拿到的地址/网关/DNS 应用到网卡
+RESOLV=/etc/resolv.conf
+
+case "$1" in
+    deconfig)
+        ip addr flush dev "$interface" 2>/dev/null
+        ;;
+    bound|renew)
+        ip addr flush dev "$interface" 2>/dev/null
+        ip addr add "$ip/$mask" dev "$interface" 2>/dev/null
+        [ -n "$router" ] && ip route replace default via "$router" dev "$interface"
+        : > "$RESOLV"
+        for dns in $dns; do
+            echo "nameserver $dns" >> "$RESOLV"
+        done
+        [ -s "$RESOLV" ] || echo "nameserver 10.0.2.3" >> "$RESOLV"
+        echo "[network] $interface: IP=$ip 网关=$router DNS=$(echo $dns)"
+        ;;
+esac
+exit 0

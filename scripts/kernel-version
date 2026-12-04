@@ -1,0 +1,3 @@
+# 固定 MyOS 内核版本，升级时改这里
+KERNEL_VERSION=6.18.65
+KERNEL_MIRROR=https://mirrors.ustc.edu.cn/kernel.org/linux/kernel/v6.x

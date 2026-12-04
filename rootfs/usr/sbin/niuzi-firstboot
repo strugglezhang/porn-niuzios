@@ -1,0 +1,45 @@
+#!/bin/bash
+# NiuziOS 首次启动安全向导：检测默认密码并强制修改
+# 由 05-firstboot.svc 调用，仅在标记文件存在时执行
+set -u
+
+MARK=/etc/niuzi/firstboot.done
+[ -f "$MARK" ] && exit 0
+
+# 只在主控制台 tty1 交互式执行，串口/SSH 不阻塞
+case "$(tty 2>/dev/null)" in
+    /dev/tty1|/dev/console) ;;
+    *) exit 0 ;;
+esac
+
+clear
+cat <<'BANNER'
+====================================================
+        NiuziOS 首次启动安全配置
+====================================================
+检测到系统仍在使用默认密码，为了安全必须立即修改。
+（默认 root 密码为 niuzios）
+BANNER
+
+# 修改 root 密码，最多重试 3 次直到两次输入一致
+ok=0
+for i in 1 2 3; do
+    if passwd root; then
+        ok=1; break
+    fi
+    echo "两次密码不一致，请重试（第 $i 次）"
+done
+
+if [ "$ok" = "1" ]; then
+    # 普通用户 niuzi 同步提示改密（可跳过）
+    if id niuzi >/dev/null 2>&1; then
+        read -rp "是否同时修改 niuzi 用户密码？[y/N] " ans
+        [ "$ans" = "y" ] || [ "$ans" = "Y" ] && passwd niuzi
+    fi
+    mkdir -p /etc/niuzi
+    date -u +%Y-%m-%dT%H:%M:%SZ > "$MARK"
+    echo "密码已更新，首次配置完成。"
+else
+    echo "未完成密码修改，下次开机仍会提示。"
+fi
+sleep 3

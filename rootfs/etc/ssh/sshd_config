@@ -1,0 +1,8 @@
+# NiuziOs sshd 配置：密码与密钥登录均放开（默认 root 密码见 /etc/niuzi/credentials）
+Port 22
+PermitRootLogin yes
+PubkeyAuthentication yes
+PasswordAuthentication yes
+ChallengeResponseAuthentication no
+Subsystem sftp /usr/lib/ssh/sftp-server
+PidFile /run/sshd.pid

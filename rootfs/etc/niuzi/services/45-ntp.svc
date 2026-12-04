@@ -1,0 +1,7 @@
+# NTP 时间同步：网络与防火墙就绪后启动，前台模式交给 init 托管
+NAME=ntp
+AFTER=firewall
+RESPAWN=yes
+EXEC=/usr/sbin/chronyd-foreground
+PROCNAME=chronyd
+STOP=

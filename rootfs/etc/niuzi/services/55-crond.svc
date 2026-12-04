@@ -1,0 +1,7 @@
+# 常驻定时任务服务：crontab 调度
+NAME=crond
+AFTER=syslog
+RESPAWN=yes
+EXEC=/usr/sbin/crond -f -l 8
+PROCNAME=crond
+STOP=

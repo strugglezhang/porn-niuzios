@@ -1,0 +1,78 @@
+#!/bin/bash
+# NiuziOS 统一命令入口：niuzi <子命令>
+# 把 niuzi-* 工具族收编成一个易记的 CLI
+
+version() {
+    . /etc/os-release 2>/dev/null
+    echo "NiuziOS ${VERSION:-unknown} (kernel $(uname -r))"
+}
+
+usage() {
+    cat <<'EOF'
+
+  NiuziOS 命令中心 —— 咱老百姓自己的服务器系统
+
+  系统管理:
+    niuzi console    交互式运维控制台（TUI 全屏面板）
+    niuzi fetch       系统信息总览（彩色 logo + 硬件信息）
+    niuzi doctor      一键健康巡检
+    niuzi audit       安全审计
+    niuzi ctl         服务管理 (list/status/restart/stop)
+    niuzi hardening   安全加固
+    niuzi upgrade     系统升级（打补丁 + 升级后审计）
+    niuzi backup      配置备份/恢复 (-o 备份 / -r 恢复)
+    niuzi net         网络配置 (show/dhcp/static)
+    niuzi port        端口连通性检测 (host port)
+    niuzi verify      ISO 完整性与签名验证
+
+  软件安装:
+    niuzi app         应用快速安装 (web/db/lang/backup...)
+    niuzi pkg         自研软件包管理
+
+  系统部署:
+    niuzi install     安装系统到磁盘
+    niuzi firstboot   首次启动配置
+    niuzi autoinstall 自动安装模式
+
+  其他:
+    niuzi version     显示版本
+    niuzi help        本帮助
+
+  示例:
+    niuzi fetch
+    niuzi ctl list
+    niuzi app web
+    niuzi doctor
+    niuzi net show
+    niuzi backup
+EOF
+}
+
+cmd="${1:-help}"
+[ $# -gt 0 ] && shift || true
+
+case "$cmd" in
+    console|tui|panel) exec niuzi-console "$@" ;;
+    fetch|neofetch)   exec niuzi-fetch "$@" ;;
+    doctor|check)     exec niuzi-doctor "$@" ;;
+    audit|security)   exec niuzi-audit "$@" ;;
+    ctl|service)      exec niuzi-ctl "$@" ;;
+    hardening|secure) exec niuzi-hardening "$@" ;;
+    upgrade|update)   exec niuzi-upgrade "$@" ;;
+    backup)          exec niuzi-backup "$@" ;;
+    net|network)     exec niuzi-net "$@" ;;
+    port)           exec niuzi-port "$@" ;;
+    verify)         exec niuzi-verify "$@" ;;
+    app|apps)         exec niuzi-app "$@" ;;
+    pkg|package)      exec niuzi-pkg "$@" ;;
+    install|setup)    exec niuzi-install "$@" ;;
+    firstboot)        exec niuzi-firstboot "$@" ;;
+    autoinstall)      exec niuzi-autoinstall "$@" ;;
+    version|-v|--version) version ;;
+    help|-h|--help|"") usage ;;
+    *)
+        echo "未知命令: $cmd" >&2
+        usage
+        exit 1
+        ;;
+esac

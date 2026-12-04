@@ -1,0 +1,78 @@
+#!/bin/bash
+# NiuziOS 网络配置工具
+# 用法：
+#   niuzi-net show                 查看所有网卡和 IP
+#   niuzi-net dhcp <网卡>          网卡切回 DHCP
+#   niuzi-net static <网卡> <IP/掩码> <网关> [DNS]
+# 配置持久化到 /etc/network.d/<网卡>.conf，由 network-up 读取
+set -e
+
+CONF_DIR=/etc/network.d
+mkdir -p "$CONF_DIR"
+
+usage() {
+    cat <<'EOF'
+用法:
+  niuzi-net show
+      查看网卡、IP、路由、DNS
+  niuzi-net dhcp <网卡>
+      网卡使用 DHCP 自动获取
+  niuzi-net static <网卡> <IP/前缀> <网关> [DNS]
+      配置静态地址，例：
+      niuzi-net static eth0 192.168.1.10/24 192.168.1.1 223.5.5.5
+EOF
+}
+
+show_net() {
+    echo "=== 网卡与地址 ==="
+    ip -br addr
+    echo; echo "=== 默认路由 ==="
+    ip route | grep default || echo "无默认路由"
+    echo; echo "=== DNS ==="
+    grep nameserver /etc/resolv.conf 2>/dev/null || echo "无 DNS 配置"
+    echo; echo "=== 持久化配置 ==="
+    ls "$CONF_DIR" 2>/dev/null | grep -v '^$' && for f in "$CONF_DIR"/*.conf; do
+        [ -f "$f" ] && echo "--- $f ---" && cat "$f"
+    done || echo "无持久化配置（当前为 DHCP 临时态）"
+}
+
+cmd="${1:-show}"
+case "$cmd" in
+    show)
+        show_net
+        ;;
+    dhcp)
+        dev="${2:?请指定网卡，如 eth0}"
+        cat > "$CONF_DIR/$dev.conf" <<EOF
+MODE=dhcp
+EOF
+        ip addr flush dev "$dev" 2>/dev/null || true
+        udhcpc -i "$dev" -q
+        echo "$dev 已切回 DHCP，配置已持久化"
+        ;;
+    static)
+        dev="${2:?缺少网卡}"
+        addr="${3:?缺少 IP/前缀，如 192.168.1.10/24}"
+        gw="${4:?缺少网关}"
+        dns="${5:-}"
+        cat > "$CONF_DIR/$dev.conf" <<EOF
+MODE=static
+ADDRESS=$addr
+GATEWAY=$gw
+DNS=$dns
+EOF
+        ip addr flush dev "$dev"
+        ip addr add "$addr" dev "$dev"
+        ip route replace default via "$gw" dev "$dev"
+        [ -n "$dns" ] && echo "nameserver $dns" > /etc/resolv.conf
+        echo "$dev 静态地址已配置并持久化: $addr"
+        ;;
+    -h|--help|help)
+        usage
+        ;;
+    *)
+        echo "未知命令: $cmd" >&2
+        usage
+        exit 1
+        ;;
+esac

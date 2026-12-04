@@ -1,0 +1,67 @@
+#!/bin/sh
+# NiuziOS 开机性能调优：sysctl 参数 + 虚拟磁盘调度器 + swap
+# 由 08-tune.svc 在早期启动
+
+LOG=/var/log/niuzi-tune.log
+exec >>"$LOG" 2>&1
+echo "=== tune started $(date) ==="
+
+# 1. 应用 sysctl 调优（含网络/内存/安全）
+if [ -d /etc/sysctl.d ]; then
+    for f in /etc/sysctl.d/*.conf; do
+        [ -f "$f" ] && sysctl -p "$f" 2>/dev/null
+    done
+fi
+
+# 2. 虚拟/高速磁盘使用 none 调度器，减少不必要的 IO 排队开销
+#    物理机械盘保留默认 mq-deadline
+for q in /sys/block/*/queue/scheduler; do
+    dev=$(echo "$q" | awk -F/ '{print $4}')
+    case "$dev" in
+        vd*|sd*|nvme*|xvd*)
+            if grep -qw none "$q" 2>/dev/null; then
+                echo none > "$q" 2>/dev/null && echo "scheduler $dev -> none"
+            fi
+            ;;
+    esac
+done
+
+# 3. swap：没有 swap 分区时建一个 swap 文件（默认 512MB，可被环境覆盖）
+if ! swapon --show 2>/dev/null | grep -q .; then
+    # 自适应：优先环境变量 NIUZI_SWAP_MB；否则按内存大小计算，再受磁盘约束
+    mem_mb=$(awk '/MemTotal/{print int($2/1024)}' /proc/meminfo)
+    avail_mb=$(df -Pm / | awk 'NR==2{print int($4)}')
+
+    # 业界惯例（无休眠）：≤2G 内存取等内存；2~8G 取 2G；>8G 取 4G
+    if   [ "$mem_mb" -le 2048 ]; then want_mb="$mem_mb"
+    elif [ "$mem_mb" -le 8192 ]; then want_mb=2048
+    else                               want_mb=4096
+    fi
+
+    # 磁盘约束：swap 不超过可用空间的 40%，给系统留足余量
+    max_by_disk=$((avail_mb * 40 / 100))
+    auto_mb="$want_mb"
+    [ "$auto_mb" -gt "$max_by_disk" ] && auto_mb="$max_by_disk"
+    [ "$auto_mb" -lt 32 ] && auto_mb=32        # 下限 32MB
+    [ "$auto_mb" -gt 4096 ] && auto_mb=4096    # 上限 4GB
+    SWAP_SIZE_MB="${NIUZI_SWAP_MB:-$auto_mb}"
+    SWAP_FILE=/swapfile
+    if [ ! -f "$SWAP_FILE" ]; then
+        dd if=/dev/zero of="$SWAP_FILE" bs=1M count="$SWAP_SIZE_MB" 2>/dev/null
+        chmod 600 "$SWAP_FILE"
+        mkswap "$SWAP_FILE" >/dev/null 2>&1
+        swapon "$SWAP_FILE" 2>/dev/null && echo "swap on: $SWAP_FILE (${SWAP_SIZE_MB}MB)" || echo "swap 启用失败"
+    else
+        swapon "$SWAP_FILE" 2>/dev/null && echo "swap on: $SWAP_FILE"
+    fi
+fi
+
+# 让 swap 开机自动挂载（fstab 持久化）
+if swapon --show 2>/dev/null | grep -q "$SWAP_FILE"; then
+    grep -q "$SWAP_FILE" /etc/fstab 2>/dev/null || \
+        echo "$SWAP_FILE none swap sw 0 0" >> /etc/fstab
+fi
+
+# 4. 提升文件句柄限制
+ulimit -n 1048576 2>/dev/null || true
+echo "=== tune done ==="

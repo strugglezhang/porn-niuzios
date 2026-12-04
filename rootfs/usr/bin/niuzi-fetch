@@ -1,0 +1,79 @@
+#!/bin/bash
+# NiuziOS 专属系统信息展示（仿 neofetch，纯 bash 零依赖）
+
+R='\033[1;31m'; G='\033[1;32m'; Y='\033[1;33m'; B='\033[1;34m'
+C='\033[1;36m'; W='\033[1;37m'; D='\033[0;90m'; O='\033[0m'
+
+# 取信息，命令缺失优雅降级
+kernel=$(uname -r 2>/dev/null)
+arch=$(uname -m 2>/dev/null)
+host=$(hostname 2>/dev/null)
+uptime_s=$(awk '{print int($1)}' /proc/uptime)
+up_d=$((uptime_s/86400)); up_h=$(( (uptime_s%86400)/3600 )); up_m=$(( (uptime_s%3600)/60 ))
+uptime="${up_d}天${up_h}时${up_m}分"
+
+# 内存
+mem=$(free -h 2>/dev/null | awk '/Mem:/{printf "%s / %s", $3, $2}')
+[ -z "$mem" ] && mem=$(awk '/MemTotal/{t=$2}/MemAvailable/{a=$2}END{printf "%dMB / %dMB", (t-a)/1024, t/1024}' /proc/meminfo)
+
+# 磁盘
+disk=$(df -h / 2>/dev/null | awk 'NR==2{printf "%s / %s (%s)", $3, $2, $5}')
+
+# CPU
+cpu=$(grep -m1 'model name' /proc/cpuinfo 2>/dev/null | sed 's/.*: //')
+[ -z "$cpu" ] && cpu=$(grep -m1 'Hardware\|machine' /proc/cpuinfo | sed 's/.*: //')
+cores=$(nproc 2>/dev/null)
+
+# 网络
+ip=$(ip -4 addr show eth0 2>/dev/null | awk '/inet /{print $2}' | cut -d/ -f1)
+[ -z "$ip" ] && ip="未联网"
+
+# 系统版本
+. /etc/os-release 2>/dev/null
+
+# 服务统计
+svc_total=$(ls /etc/niuzi/services/*.svc 2>/dev/null | wc -l | tr -d ' ')
+svc_run=$(niuzi-ctl list 2>/dev/null | grep -c running)
+
+# 监听端口数
+ports=$(ss -tlnH 2>/dev/null | wc -l | tr -d ' ')
+
+# 终端与 shell
+shell_name=$(basename "${SHELL:-/bin/sh}")
+term="${TERM:-unknown}"
+
+# NiuziOS ASCII logo（红色牛子风格）
+logo=(
+"${R}  _   _ ___ _   _ ________ ___  ____ ${O}"
+"${R} | \\ | |_ _| | | |__  /_ _/ _ \\/ ___|${O}"
+"${R} |  \\| || || | | | / / | | | | \\___ \\ ${O}"
+"${R} | |\\  || || |_| |/ /_ | | |_| |___) |${O}"
+"${R} |_| \\_|___|\\___//____|___\\___/|____/ ${O}"
+"${D}        N i u z i O S  ·  1.0${O}"
+)
+
+info=(
+"${Y}${PRETTY_NAME:-NiuziOS}${O}"
+"${D}------------------------------${O}"
+"${C}主机名${O}    : ${W}${host}${O}"
+"${C}内核${O}      : ${W}${kernel}${O}"
+"${C}架构${O}      : ${W}${arch}${O}"
+"${C}CPU${O}       : ${W}${cpu} (${cores} 核)${O}"
+"${C}内存${O}      : ${W}${mem}${O}"
+"${C}根分区${O}    : ${W}${disk}${O}"
+"${C}运行时间${O}  : ${W}${uptime}${O}"
+"${C}IP 地址${O}   : ${W}${ip}${O}"
+"${C}Shell${O}     : ${W}${shell_name}${O}  ${D}(${term})${O}"
+"${C}系统服务${O}  : ${W}${svc_run}/${svc_total} 运行中${O}"
+"${C}监听端口${O}  : ${W}${ports} 个${O}"
+""
+"${G}牛子OS，咱老百姓自己的服务器系统${O}"
+)
+
+# 左右并排输出
+max=${#logo[@]}
+[ ${#info[@]} -gt $max ] && max=${#info[@]}
+for ((i=0; i<max; i++)); do
+    printf '  %-48b %b\n' "${logo[$i]:-}" "${info[$i]:-}"
+done
+echo

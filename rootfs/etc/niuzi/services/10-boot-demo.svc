@@ -1,0 +1,6 @@
+# 一次性开机服务：写入本次启动标记，供验收测试确认服务框架真的跑起来了
+NAME=boot-demo
+AFTER=
+RESPAWN=no
+EXEC=/bin/sh /etc/niuzi/boot-demo.sh
+STOP=

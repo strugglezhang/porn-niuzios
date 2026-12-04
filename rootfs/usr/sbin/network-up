@@ -1,0 +1,5 @@
+#!/bin/sh
+# network 服务：拉起网卡并申请 DHCP 租约
+ip link set lo up 2>/dev/null || true
+ip link set eth0 up || exit 1
+exec /sbin/udhcpc -i eth0 -q -n -s /usr/share/udhcpc/default.script

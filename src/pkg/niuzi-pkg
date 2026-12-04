@@ -1,0 +1,209 @@
+#!/bin/sh
+# niuzi-pkg —— NiuziOs 轻量包管理器（本地源 + HTTP 远程源 + SHA256 校验）
+#
+# .npkg 格式：control 元数据 + data.tgz 负载
+# 本地源：/var/niuzi/repo
+# 远程源：/etc/niuzi-pkg/repos，每行一个 http(s):// URL
+
+REPO=/var/niuzi/repo
+DB=/var/lib/niuzi-pkg/installed
+REPO_CONF=/etc/niuzi-pkg/repos
+TRUSTED_KEY=/etc/niuzi-pkg/niuzios-pub.gpg
+
+die() { echo "niuzi-pkg: $*" >&2; exit 1; }
+
+read_ctrl() {
+    sed -n "s/^$2=//p" "$1" | head -1
+}
+
+remote_indexes() {
+    [ -f "$REPO_CONF" ] || return 0
+    sed 's/#.*//; s/[[:space:]]//g' "$REPO_CONF" | grep -E '^https?://' || true
+}
+
+verify_index() { # $1=INDEX 路径 $2=签名路径；验签失败返回非零
+    [ -f "$TRUSTED_KEY" ] || { echo "niuzi-pkg: 缺少可信公钥 $TRUSTED_KEY" >&2; return 1; }
+    gh="$(mktemp -d)"
+    chmod 700 "$gh"
+    GNUPGHOME="$gh" gpg --batch --quiet --import "$TRUSTED_KEY" >/dev/null 2>&1
+    GNUPGHOME="$gh" gpg --batch --quiet --verify "$2" "$1" >/dev/null 2>&1
+    rc=$?
+    rm -rf "$gh"
+    return $rc
+}
+
+# 输出一行：LOCAL <file> <sha256> 或 REMOTE:<base> <file> <sha256>
+find_pkg() {
+    name="$1"
+    if [ -f "$REPO/INDEX" ]; then
+        if [ -f "$REPO/INDEX.sig" ] && ! verify_index "$REPO/INDEX" "$REPO/INDEX.sig"; then
+            die "本地软件源签名校验失败，拒绝读取"
+        fi
+        awk -F' ' -v n="$name" '$1==n {print "LOCAL "$3" "$4}' "$REPO/INDEX" | head -1
+    fi
+    for base in $(remote_indexes); do
+        tmp="$(mktemp)"
+        sig="$(mktemp)"
+        if wget -q "$base/INDEX" -O "$tmp" && wget -q "$base/INDEX.sig" -O "$sig"; then
+            if ! verify_index "$tmp" "$sig"; then
+                echo "niuzi-pkg: 远程源 $base 签名校验失败，跳过" >&2
+                rm -f "$tmp" "$sig"
+                continue
+            fi
+            awk -F' ' -v n="$name" -v b="$base" '$1==n {print "REMOTE:"b" "$3" "$4}' "$tmp" | head -1
+        fi
+        rm -f "$tmp" "$sig"
+    done
+}
+
+# 把命中的包落到本地临时文件，输出路径；远程包先校验 SHA256
+fetch_pkg() {
+    hit="$1"
+    loc=$(echo "$hit" | awk '{print $1}')
+    file=$(echo "$hit" | awk '{print $2}')
+    sum=$(echo "$hit" | awk '{print $3}')
+
+    if [ "$loc" = "LOCAL" ]; then
+        echo "$REPO/$file"
+        return 0
+    fi
+
+    base="${loc#REMOTE:}"
+    # BusyBox mktemp 不支持 --suffix，扩展名对解包无影响
+    tmp="$(mktemp)"
+    wget -q "$base/$file" -O "$tmp" || die "下载失败: $base/$file"
+    if [ -n "$sum" ]; then
+        got=$(sha256sum "$tmp" | awk '{print $1}')
+        [ "$got" = "$sum" ] || die "SHA256 校验失败: $file"
+        echo "[niuzi-pkg] SHA256 校验通过: $file" >&2
+    fi
+    echo "$tmp"
+}
+
+cmd_index() {
+    dir="$1"; [ -d "$dir" ] || die "软件源目录不存在: $dir"
+    tmp="$(mktemp)"
+    for p in "$dir"/*.npkg; do
+        [ -e "$p" ] || continue
+        work="$(mktemp -d)"
+        tar xzf "$p" -C "$work" control 2>/dev/null || { rm -rf "$work"; continue; }
+        name=$(read_ctrl "$work/control" NAME)
+        ver=$(read_ctrl "$work/control" VERSION)
+        sum=$(sha256sum "$p" | awk '{print $1}')
+        echo "$name $ver $(basename "$p") $sum" >> "$tmp"
+        rm -rf "$work"
+    done
+    mv "$tmp" "$dir/INDEX"
+    echo "索引已重建：$dir/INDEX（$(wc -l < "$dir/INDEX") 个包）"
+}
+
+cmd_build() {
+    src="$1"; out="$2"
+    [ -f "$src/control" ] || die "缺少 $src/control"
+    [ -d "$src/payload" ] || die "缺少 $src/payload 目录"
+    name=$(read_ctrl "$src/control" NAME); ver=$(read_ctrl "$src/control" VERSION)
+    [ -n "$name" ] && [ -n "$ver" ] || die "control 必须含 NAME 和 VERSION"
+    work="$(mktemp -d)"
+    cp "$src/control" "$work/control"
+    tar czf "$work/data.tgz" -C "$src/payload" .
+    mkdir -p "$out"
+    tar czf "$out/$name-$ver.npkg" -C "$work" control data.tgz
+    rm -rf "$work"
+    echo "已打包：$out/$name-$ver.npkg"
+}
+
+cmd_list() {
+    if [ "$1" = "-i" ]; then
+        [ -d "$DB" ] || return 0
+        for d in "$DB"/*; do
+            [ -d "$d" ] || continue
+            echo "$(basename "$d") $(read_ctrl "$d/control" VERSION) [installed]"
+        done
+        return 0
+    fi
+
+    [ -f "$REPO/INDEX" ] && while read -r name ver file sum; do
+        tag=""; [ -d "$DB/$name" ] && tag=" [installed]"
+        echo "$name $ver$tag (local)"
+    done < "$REPO/INDEX"
+
+    for base in $(remote_indexes); do
+        tmp="$(mktemp)"
+        wget -q "$base/INDEX" -O "$tmp" || { rm -f "$tmp"; continue; }
+        while read -r name ver file sum; do
+            [ -n "$name" ] || continue
+            tag=""; [ -d "$DB/$name" ] && tag=" [installed]"
+            echo "$name $ver$tag ($base)"
+        done < "$tmp"
+        rm -f "$tmp"
+    done
+}
+
+cmd_info() {
+    hit=$(find_pkg "$1"); [ -n "$hit" ] || die "源中没有包: $1"
+    pkg=$(fetch_pkg "$hit")
+    work="$(mktemp -d)"
+    tar xzf "$pkg" -C "$work" control
+    cat "$work/control"
+    [ -d "$DB/$1" ] && echo "STATUS=installed" || echo "STATUS=available"
+    rm -rf "$work"
+    case "$pkg" in /tmp/*) rm -f "$pkg";; esac
+}
+
+cmd_install() {
+    mkdir -p "$DB"
+    for name in "$@"; do
+        [ -d "$DB/$name" ] && { echo "已安装: $name，跳过"; continue; }
+        hit=$(find_pkg "$name"); [ -n "$hit" ] || die "源中没有包: $name"
+        pkg=$(fetch_pkg "$hit")
+        work="$(mktemp -d)"
+        tar xzf "$pkg" -C "$work" || die "包损坏: $name"
+        tar tzf "$work/data.tgz" | sed 's|^\./||' | grep -v '^$' > "$work/files"
+        tar xzf "$work/data.tgz" -C /
+        mkdir -p "$DB/$name"
+        cp "$work/control" "$DB/$name/control"
+        cp "$work/files" "$DB/$name/files"
+        rm -rf "$work"
+        case "$pkg" in /tmp/*) rm -f "$pkg";; esac
+        echo "安装完成: $name $(read_ctrl "$DB/$name/control" VERSION)"
+    done
+}
+
+cmd_remove() {
+    for name in "$@"; do
+        [ -d "$DB/$name" ] || die "未安装: $name"
+        tac "$DB/$name/files" | while read -r f; do
+            [ -n "$f" ] && rm -f "/$f"
+        done
+        rm -rf "$DB/$name"
+        echo "已卸载: $name"
+    done
+}
+
+cmd_upgrade() {
+    [ -d "$DB" ] || { echo "没有已安装的包"; return 0; }
+    for d in "$DB"/*; do
+        [ -d "$d" ] || continue
+        name=$(basename "$d")
+        cur=$(read_ctrl "$d/control" VERSION)
+        hit=$(find_pkg "$name") || continue
+        ver=$(echo "$hit" | awk '{print $2}')
+        if [ -n "$ver" ] && [ "$ver" != "$cur" ]; then
+            echo "升级 $name: $cur -> $ver"
+            cmd_remove "$name"
+            cmd_install "$name"
+        fi
+    done
+    echo "升级检查完成"
+}
+
+case "$1" in
+    index)   shift; cmd_index "$1" ;;
+    build)   shift; cmd_build "$1" "$2" ;;
+    list)    shift; cmd_list "$1" ;;
+    info)    shift; cmd_info "$1" ;;
+    install) shift; [ "$#" -gt 0 ] || die "缺少包名"; cmd_install "$@" ;;
+    remove)  shift; [ "$#" -gt 0 ] || die "缺少包名"; cmd_remove "$@" ;;
+    upgrade) shift; cmd_upgrade ;;
+    *) echo "用法: niuzi-pkg {list|info|install|remove|upgrade|index|build}" >&2; exit 1 ;;
+esac

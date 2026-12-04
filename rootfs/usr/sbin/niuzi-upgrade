@@ -1,0 +1,40 @@
+#!/bin/bash
+# NiuziOS 系统安全升级：更新 apk 索引、升级可更新包、清理缓存、升级后审计
+# 用法：niuzi-upgrade [--check]
+#   --check  只检查可更新包，不实际升级
+set -e
+
+LOG=/var/log/niuzi-upgrade.log
+exec >>"$LOG" 2>&1
+echo "===== upgrade started $(date) ====="
+
+CHECK_ONLY=0
+[ "${1:-}" = "--check" ] && CHECK_ONLY=1
+
+# 1. 刷新软件索引（apk 包装器已过滤 fetch 噪声，这里直接用真实 apk）
+echo "[1/4] 刷新软件源索引..."
+/sbin/apk --no-progress update
+
+if [ "$CHECK_ONLY" = "1" ]; then
+    echo "[检查] 可升级的包："
+    /sbin/apk version -l '<' 2>/dev/null || /sbin/apk upgrade --available --simulate 2>/dev/null | grep -i upgrad
+    exit 0
+fi
+
+# 2. 升级所有包（保留本地配置 .apk-new 不自动覆盖）
+echo "[2/4] 升级软件包..."
+/sbin/apk --no-progress upgrade --available
+
+# 3. 清理缓存与孤立包
+echo "[3/4] 清理缓存..."
+/sbin/apk --no-progress cache clean 2>/dev/null || true
+
+# 4. 升级后安全审计（结果输出到主控制台）
+echo "[4/4] 升级后安全审计..."
+if command -v niuzi-audit >/dev/null; then
+    niuzi-audit || true
+fi
+
+echo "===== upgrade finished $(date) ====="
+echo
+echo "升级完成，详情见 $LOG。如涉及内核/引导更新，建议重启生效。"

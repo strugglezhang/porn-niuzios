@@ -1,0 +1,5 @@
+#!/bin/sh
+# chrony 前台运行包装：保留 -d 前台模式供 init 托管，但把调试输出重定向到日志
+# 避免 NTP 选源信息刷屏控制台
+mkdir -p /var/log
+exec chronyd -d -f /etc/chrony/chrony.conf >>/var/log/chrony.log 2>&1

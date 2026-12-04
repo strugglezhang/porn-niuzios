@@ -1,0 +1,20 @@
+#!/bin/sh
+# NiuziOS shutdown 兼容包装：映射到 busybox poweroff/reboot
+# 支持常见用法：shutdown -h now / shutdown -r now / shutdown +N
+MODE=poweroff
+DELAY=0
+while [ $# -gt 0 ]; do
+    case "$1" in
+        -h|--halt|--poweroff) MODE=poweroff; shift ;;
+        -r|--reboot)         MODE=reboot; shift ;;
+        -c|--cancel)         echo "取消关机暂不支持，可直接 kill 计划任务"; exit 0 ;;
+        now)                 shift ;;
+        +[0-9]*)             DELAY="${1#+}"; shift ;;
+        *)                   shift ;;
+    esac
+done
+if [ "$DELAY" -gt 0 ] 2>/dev/null; then
+    echo "将在 ${DELAY} 分钟后${MODE}..."
+    sleep "$((DELAY * 60))"
+fi
+exec "$MODE" -f

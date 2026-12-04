@@ -1,0 +1,42 @@
+#!/bin/sh
+# NiuziOs 自动安装：仅当内核 cmdline 含 niuzi-autoinstall 时执行
+# 全程写日志到 /var/log/autoinstall.log，安装完成后关机
+LOG=/var/log/autoinstall.log
+
+exec >>"$LOG" 2>&1
+echo "=== autoinstall started $(date) ==="
+echo "cmdline: $(cat /proc/cmdline)"
+
+if ! grep -qw niuzi-autoinstall /proc/cmdline; then
+    echo "no autoinstall flag, exit"
+    exit 0
+fi
+
+# 等待 virtio 块设备出现（Apple VZ/QEMU 下通常是 /dev/vda）
+DISK=""
+i=0
+while [ "$i" -lt 30 ]; do
+    if [ -b /dev/vda ]; then DISK=/dev/vda; break; fi
+    if [ -b /dev/sda ]; then DISK=/dev/sda; break; fi
+    i=$((i + 1))
+    sleep 1
+done
+
+if [ -z "$DISK" ]; then
+    echo "ERROR: no installable block device found"
+    ls -l /dev/vd* /dev/sd* 2>/dev/null || true
+    exit 1
+fi
+
+echo "installing to $DISK"
+niuzi-install "$DISK"
+RC=$?
+echo "niuzi-install exit code: $RC"
+sync
+if [ "$RC" -eq 0 ]; then
+    echo "=== install done, poweroff in 5s ==="
+    sleep 5
+    poweroff -f
+else
+    echo "=== install FAILED, keep system running for diagnosis ==="
+fi

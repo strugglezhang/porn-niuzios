@@ -1,0 +1,6 @@
+# 一次性自动安装服务：仅在 cmdline 含 niuzi-autoinstall 时真正动作
+NAME=autoinstall
+AFTER=boot-demo
+RESPAWN=no
+EXEC=/usr/sbin/niuzi-autoinstall
+STOP=

@@ -1,0 +1,6 @@
+# 一次性性能调优：sysctl + IO 调度器 + swap，在网络服务前完成
+NAME=tune
+AFTER=boot-demo
+RESPAWN=no
+EXEC=/usr/sbin/niuzi-tune
+STOP=

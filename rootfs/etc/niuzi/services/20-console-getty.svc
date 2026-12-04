@@ -1,0 +1,9 @@
+# 常驻服务：串口 getty，崩溃后由 init 自动重生
+NAME=console-getty
+AFTER=boot-demo
+RESPAWN=yes
+CONSOLE=yes
+# 串口保留免登录直连 bash，供自动化测试和无图形环境救机
+EXEC=/sbin/getty -L -n -l /bin/bash 115200 ttyS0 vt100
+PROCNAME=getty
+STOP=

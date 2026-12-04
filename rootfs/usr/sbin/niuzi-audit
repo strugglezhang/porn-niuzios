@@ -1,0 +1,99 @@
+#!/bin/bash
+# NiuziOS 安全审计：对照安全基线逐项检查，输出风险评级
+# 退出码：0 无高危，1 存在高危项
+R='\033[1;31m'; G='\033[1;32m'; Y='\033[1;33m'; C='\033[1;36m'; O='\033[0m'
+HIGH=0; WARN=0
+
+pass() { echo -e "  ${G}[通过]${O} $1"; }
+fail() { echo -e "  ${R}[高危]${O} $1"; HIGH=$((HIGH+1)); }
+warn() { echo -e "  ${Y}[警告]${O} $1"; WARN=$((WARN+1)); }
+head() { echo -e "\n${C}== $1 ==${O}"; }
+
+echo -e "${C}NiuziOS 安全审计报告${O}  $(date '+%F %T')"
+
+head "1. 账户与密码"
+# 空密码账户
+if awk -F: '($2==""){print $1}' /etc/shadow 2>/dev/null | grep -q .; then
+    fail "存在空密码账户: $(awk -F: '($2==""){print $1}' /etc/shadow | tr '\n' ' ')"
+else
+    pass "无空密码账户"
+fi
+# 密码哈希强度（$6$ = SHA512）
+if grep -q '^root:\$6\$' /etc/shadow 2>/dev/null; then
+    pass "root 密码使用 SHA-512 哈希"
+else
+    fail "root 密码哈希算法较弱"
+fi
+# 默认密码检测（哈希无法直接判断，提示 firstboot）
+[ -f /etc/niuzi/firstboot.done ] && pass "首次改密已完成" || warn "尚未完成首次改密，仍可能使用默认密码 niuzios"
+
+head "2. SSH 远程登录"
+# 用 sshd -T 读实际生效值，避免多配置文件 grep 误判
+ssh_effective=$(sshd -T 2>/dev/null)
+if echo "$ssh_effective" | grep -q '^permitrootlogin yes'; then
+    fail "SSH 允许 root 密码登录"
+else
+    pass "root SSH 登录已限制（实际值: $(echo "$ssh_effective" | grep '^permitrootlogin' | awk '{print $2}')）"
+fi
+if echo "$ssh_effective" | grep -q '^permitemptypasswords yes'; then
+    fail "SSH 允许空密码"
+else
+    pass "SSH 禁止空密码"
+fi
+echo "$ssh_effective" | grep -q '^passwordauthentication yes' \
+    && warn "SSH 开启密码认证（建议改用密钥后关闭）" || pass "SSH 密码认证已关闭"
+
+head "3. 防火墙"
+if command -v nft >/dev/null && [ -n "$(nft list ruleset 2>/dev/null)" ]; then
+    policy=$(nft list ruleset 2>/dev/null | grep -o 'policy drop' | head -1)
+    [ -n "$policy" ] && pass "nftables 默认策略 drop" || warn "防火墙未设置默认 drop"
+else
+    fail "防火墙无规则，所有端口裸露"
+fi
+
+head "4. 内核安全参数"
+check_kv() {
+    local key="$1" expect="$2" desc="$3"
+    local val; val=$(sysctl -n "$key" 2>/dev/null)
+    if [ -z "$val" ]; then
+        warn "$desc 对应的 $key 内核未启用"
+        return
+    fi
+    if [ "$val" = "$expect" ]; then pass "$desc ($key=$val)"
+    else warn "$desc 未达标（当前 $key=$val，期望 $expect）"; fi
+}
+check_kv kernel.kptr_restrict 2 "内核指针隐藏"
+check_kv kernel.dmesg_restrict 1 "dmesg 访问限制"
+check_kv kernel.yama.ptrace_scope 1 "ptrace 限制"
+check_kv fs.protected_symlinks 1 "符号链接防护"
+check_kv fs.protected_hardlinks 1 "硬链接防护"
+check_kv kernel.randomize_va_space 2 "地址空间随机化(ASLR)"
+check_kv net.ipv4.tcp_syncookies 1 "SYN Cookie 防洪"
+
+head "5. 网络暴露面"
+ports=$(ss -tlnH 2>/dev/null | wc -l | tr -d ' ')
+echo "  当前监听 TCP 端口数: $ports"
+ss -tlnH 2>/dev/null | awk '{print "    - "$4}'
+
+head "6. SUID/SGID 特权文件"
+suid_count=$(find / -xdev -type f -perm -4000 2>/dev/null | wc -l | tr -d ' ')
+echo "  SUID 文件数: $suid_count"
+find / -xdev -type f -perm -4000 2>/dev/null | sed 's/^/    /'
+
+head "7. 关键文件权限"
+perm=$(stat -c '%a' /etc/shadow 2>/dev/null)
+[ "$perm" = "640" ] || [ "$perm" = "600" ] && pass "/etc/shadow 权限 $perm" || fail "/etc/shadow 权限过宽: $perm"
+ww=$(find / -xdev -type f -perm -o+w ! -path "/tmp/*" ! -path "/dev/*" ! -path "/proc/*" 2>/dev/null | wc -l | tr -d ' ')
+[ "$ww" = "0" ] && pass "无异常的世界可写文件" || warn "存在 $ww 个世界可写文件"
+
+echo
+echo -e "${C}================ 汇总 ================${O}"
+echo -e "  高危项: ${R}$HIGH${O}   警告项: ${Y}$WARN${O}"
+if [ "$HIGH" -eq 0 ]; then
+    echo -e "  ${G}安全基线达标${O}（建议处理警告项进一步加固）"
+    echo "  深度加固可执行: niuzi hardening"
+    exit 0
+else
+    echo -e "  ${R}存在高危漏洞，请立即处理${O}"
+    exit 1
+fi

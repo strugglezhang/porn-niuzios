@@ -1,0 +1,32 @@
+# NiuziOs 默认防火墙策略（服务器路线）
+# 原则：出站全放行；入站默认拒绝，仅放行回环、已建立连接和 SSH(22)
+table inet filter {
+    chain input {
+        type filter hook input priority 0; policy drop;
+
+        iif "lo" accept
+        ct state established,related accept
+        ct state invalid drop
+
+        # ICMP/ICMPv6：ping 与路径发现，保留
+        ip protocol icmp accept
+        ip6 nexthdr icmpv6 accept
+
+        # DHCP 客户端：保证 udhcpc 租约续约不被拦
+        udp sport 67 udp dport 68 accept
+
+        # NTP 客户端出站查询的应答
+        udp sport 123 accept
+
+        # SSH 远程管理
+        tcp dport 22 accept
+    }
+
+    chain forward {
+        type filter hook forward priority 0; policy drop;
+    }
+
+    chain output {
+        type filter hook output priority 0; policy accept;
+    }
+}

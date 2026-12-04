@@ -1,0 +1,28 @@
+#!/bin/sh
+# NiuziOS 磁盘引导 initramfs 生成器（部署进 live 系统，供 niuzi-install 调用）
+# 产物只含 busybox + findfs 找根逻辑，按 LABEL=NIUZIOS 定位根分区
+set -eu
+OUT="${1:-/boot/initramfs}"
+WORK=$(mktemp -d)
+trap 'rm -rf "$WORK"' EXIT
+
+mkdir -p "$WORK/bin" "$WORK/sbin" "$WORK/proc" "$WORK/sys" "$WORK/dev" "$WORK/newroot" "$WORK/etc"
+mkdir -p "$WORK/lib"
+cp /bin/busybox "$WORK/bin/busybox"
+chmod +x "$WORK/bin/busybox"
+
+# busybox 动态链接 musl，带上加载器
+cp /lib/ld-musl-x86_64.so.1 "$WORK/lib/" 2>/dev/null || true
+
+cd "$WORK/bin"
+for app in sh findfs mount switch_root ls sleep mknod cat echo; do
+    ln -sf busybox "$app"
+done
+cd - >/dev/null
+ln -sf ../bin/busybox "$WORK/sbin/switch_root" 2>/dev/null || true
+
+cp /initramfs-disk/init "$WORK/init"
+chmod +x "$WORK/init"
+
+( cd "$WORK" && find . | cpio -o -H newc 2>/dev/null | gzip -9 ) > "$OUT"
+echo "initramfs 已生成: $OUT"

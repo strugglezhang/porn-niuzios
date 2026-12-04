@@ -1,0 +1,3 @@
+#!/bin/sh
+# 通过 PID 1 的优雅关机流程断电（直接 poweroff 会跳过服务 STOP）
+kill -USR2 1

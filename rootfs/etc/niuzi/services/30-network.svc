@@ -1,0 +1,6 @@
+# 一次性网络服务：virtio-net 拿 DHCP 租约（内核内建 VIRTIO_NET）
+NAME=network
+AFTER=boot-demo
+RESPAWN=no
+EXEC=/usr/sbin/network-up
+STOP=

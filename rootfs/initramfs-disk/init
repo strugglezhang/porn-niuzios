@@ -1,0 +1,49 @@
+#!/bin/busybox sh
+# NiuziOS 磁盘引导 initramfs：按 LABEL 定位根分区，适配 vda/sda/nvme 任意设备名
+# 流程：挂载伪文件系统 → findfs 找根 → mount → switch_root 到真实系统
+
+rescue_shell() {
+    echo "[initramfs] 进入紧急救援 shell"
+    exec /bin/sh
+}
+
+mount -t proc     proc /proc 2>/dev/null
+mount -t sysfs    sys  /sys   2>/dev/null
+mount -t devtmpfs dev  /dev   2>/dev/null
+
+# 等待块设备就绪（最多 10 秒）
+ROOT=""
+i=0
+while [ "$i" -lt 10 ]; do
+    ROOT="$(findfs LABEL=NIUZIOS 2>/dev/null)"
+    [ -n "$ROOT" ] && [ -b "$ROOT" ] && break
+    sleep 1
+    i=$((i + 1))
+done
+
+if [ -z "$ROOT" ]; then
+    echo "[initramfs] 错误：找不到 LABEL=NIUZIOS 的根分区"
+    echo "[initramfs] 可用块设备："
+    ls /sys/block 2>/dev/null
+    rescue_shell
+fi
+
+echo "[initramfs] 根分区: $ROOT"
+mkdir -p /newroot
+if ! mount -o ro "$ROOT" /newroot; then
+    echo "[initramfs] 挂载 $ROOT 失败"
+    rescue_shell
+fi
+
+# 挂载虚拟文件系统到新根
+mount --move /proc /newroot/proc 2>/dev/null
+mount --move /sys  /newroot/sys  2>/dev/null
+mount --move /dev  /newroot/dev  2>/dev/null
+
+# 切换到真实系统的 init
+if [ -x /newroot/sbin/init ]; then
+    exec switch_root /newroot /sbin/init
+else
+    echo "[initramfs] /newroot/sbin/init 不存在"
+    rescue_shell
+fi

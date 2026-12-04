@@ -1,0 +1,5 @@
+#!/bin/sh
+# 图形控制台登录包装：清屏后启动 getty，保证 login 提示固定在屏幕底部
+# 配合服务排序（最后启动），无需用户按回车即可看到登录提示
+printf '\033[2J\033[H'
+exec /sbin/getty -L 0 tty1 linux

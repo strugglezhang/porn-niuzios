@@ -1,0 +1,7 @@
+# 常驻 SSH 服务：网络就绪后启动，崩溃由 init 自动重生
+NAME=sshd
+AFTER=network
+RESPAWN=yes
+EXEC=/usr/sbin/sshd-up
+PROCNAME=sshd
+STOP=

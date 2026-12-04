@@ -1,0 +1,8 @@
+#!/bin/sh
+echo "       ___       NiuziOs"
+echo "      / _ \\      咱老百姓最好的系统"
+echo "     | | | |"
+echo "     | |_| |     Kernel : $(uname -r)"
+echo "      \\___/      Host   $(hostname)"
+echo "                Uptime : $(cut -d. -f1 /proc/uptime)s"
+echo "                Memory : $(awk '/MemTotal/{printf "%.0f MB", $2/1024}' /proc/meminfo)"

@@ -1,0 +1,124 @@
+#!/bin/bash
+# NiuziOS 交互式运维控制台（纯 bash TUI，零外部依赖）
+# 一个界面掌控系统状态、服务、网络、安全、软件包
+# 用法：niuzi console  或直接运行 niuzi-console
+
+# ---------- 颜色与绘制 ----------
+ESC=$'\033'
+RED=$ESC'[1;31m'; GREEN=$ESC'[1;32m'; YELLOW=$ESC'[1;33m'
+BLUE=$ESC'[1;34m'; CYAN=$ESC'[1;36m'; WHITE=$ESC'[1;37m'; DIM=$ESC'[0;90m'; OFF=$ESC'[0m'
+
+clear_screen() { printf '%s[2J%s[H' "$ESC" "$ESC"; }
+goto() { printf '%s[%d;%dH' "$ESC" "$1" "$2"; }
+hide_cursor() { printf '%s[?25l' "$ESC"; }
+show_cursor() { printf '%s[?25h' "$ESC"; }
+
+draw_box() {
+    local x=$1 y=$2 w=$3 h=$4
+    local i
+    goto "$y" "$x"; printf '%s┌' "$CYAN"
+    for ((i=0;i<w-2;i++)); do printf '─'; done
+    printf '┐%s' "$OFF"
+    for ((r=1;r<h-1;r++)); do
+        goto $((y+r)) "$x"; printf '%s│%s' "$CYAN" "$OFF"
+        goto $((y+r)) $((x+w-1)); printf '%s│%s' "$CYAN" "$OFF"
+    done
+    goto $((y+h-1)) "$x"; printf '%s└' "$CYAN"
+    for ((i=0;i<w-2;i++)); do printf '─'; done
+    printf '┘%s' "$OFF"
+}
+
+# ---------- 数据采集 ----------
+collect() {
+    KERNEL=$(uname -r)
+    HOST=$(hostname)
+    UPTIME=$(awk '{d=int($1/86400);h=int(($1%86400)/3600);m=int(($1%3600)/60);printf "%dd %dh %dm",d,h,m}' /proc/uptime)
+    MEM=$(free -m | awk '/Mem:/{printf "%d/%dMB (%.0f%%)",$3,$2,$3*100/$2}')
+    ROOTFS=$(df -h / | awk 'NR==2{printf "%s/%s (%s)",$3,$2,$5}')
+    IP=$(ip -4 addr show eth0 2>/dev/null | awk '/inet /{print $2}' | cut -d/ -f1)
+    [ -z "$IP" ] && IP="未联网"
+    LOAD=$(awk '{print $1", "$2", "$3}' /proc/loadavg)
+    PROC=$(ps -e --no-headers 2>/dev/null | wc -l | tr -d ' ')
+    SVC_TOTAL=$(ls /etc/niuzi/services/*.svc 2>/dev/null | wc -l | tr -d ' ')
+    PORTS=$(ss -tlnH 2>/dev/null | wc -l | tr -d ' ')
+    SWAP=$(free -m | awk '/Swap:/{printf "%d/%dMB",$3,$2}')
+}
+
+service_rows() {
+    for f in /etc/niuzi/services/*.svc; do
+        name=$(awk -F= '/^NAME=/{print $2}' "$f")
+        resp=$(awk -F= '/^RESPAWN=/{print $2}' "$f")
+        proc=$(awk -F= '/^PROCNAME=/{print $2}' "$f")
+        [ -z "$proc" ] && proc=$(awk -F= '/^EXEC=/{print $2}' "$f" | awk '{print $1}' | xargs basename 2>/dev/null)
+        if pgrep -x "$proc" >/dev/null 2>&1 || pgrep -f "$proc" >/dev/null 2>&1; then
+            printf '  %s●%s %-16s %s运行中%s\n' "$GREEN" "$OFF" "$name" "$GREEN" "$OFF"
+        else
+            if [ "$resp" = "yes" ]; then
+                printf '  %s●%s %-16s %s已停止%s\n' "$RED" "$OFF" "$name" "$RED" "$OFF"
+            else
+                printf '  %s●%s %-16s %s一次性%s\n' "$YELLOW" "$OFF" "$name" "$DIM" "$OFF"
+            fi
+        fi
+    done
+}
+
+draw_dashboard() {
+    clear_screen; hide_cursor
+    goto 1 1
+    printf '%s  ╔══════════════════════════════════════════════════╗%s\n' "$RED" "$OFF"
+    printf '%s  ║   N I U Z i O S   运 维 控 制 台   v1.0          ║%s\n' "$RED" "$OFF"
+    printf '%s  ╚══════════════════════════════════════════════════╝%s\n' "$RED" "$OFF"
+
+    draw_box 2 5 58 12
+    goto 5 4; printf '%s[ 系统概览 ]%s' "$CYAN" "$OFF"
+    goto 6 4;  printf '主机名     : %s' "$HOST"
+    goto 7 4;  printf '内核       : %s' "$KERNEL"
+    goto 8 4;  printf 'IP 地址    : %s%s%s' "$GREEN" "$IP" "$OFF"
+    goto 9 4;  printf '运行时间   : %s' "$UPTIME"
+    goto 10 4; printf '内存       : %s' "$MEM"
+    goto 11 4; printf 'Swap       : %s' "$SWAP"
+    goto 12 4; printf '根分区     : %s' "$ROOTFS"
+    goto 13 4; printf '负载/进程  : %s / %s 个' "$LOAD" "$PROC"
+    goto 14 4; printf '监听端口   : %s 个' "$PORTS"
+
+    draw_box 62 5 42 12
+    goto 5 64; printf '%s[ 服务状态 %s/%s ]%s' "$CYAN" "$SVC_TOTAL" "$SVC_TOTAL" "$OFF"
+    goto 6 64; service_rows
+
+    draw_box 2 19 102 9
+    goto 19 4; printf '%s[ 操作菜单 ]%s' "$CYAN" "$OFF"
+    goto 21 4;  printf '%s[1]%s 健康巡检   %s[2]%s 安全审计   %s[3]%s 服务管理' "$YELLOW" "$OFF" "$YELLOW" "$OFF" "$YELLOW" "$OFF"
+    goto 22 4;  printf '%s[4]%s 网络配置   %s[5]%s 软件管理   %s[6]%s 系统备份' "$YELLOW" "$OFF" "$YELLOW" "$OFF" "$YELLOW" "$OFF"
+    goto 23 4;  printf '%s[7]%s 安全加固   %s[8]%s 性能调优   %s[r]%s 刷新数据' "$YELLOW" "$OFF" "$YELLOW" "$OFF" "$YELLOW" "$OFF"
+    goto 25 4;  printf '%s[q]%s 退出控制台      请选择: ' "$RED" "$OFF"
+}
+
+run_action() {
+    show_cursor
+    clear_screen
+    case "$1" in
+        1) niuzi-doctor ;;
+        2) niuzi-audit ;;
+        3) niuzi-ctl list ;;
+        4) niuzi-net show ;;
+        5) niuzi-pkg list 2>/dev/null; echo; apk version 2>/dev/null | head -15 ;;
+        6) niuzi-backup ;;
+        7) niuzi-hardening ;;
+        8) niuzi-tune ;;
+    esac
+    echo
+    read -rp "按回车返回控制台..." _
+}
+
+# ---------- 主循环 ----------
+trap 'show_cursor; clear_screen; exit 0' INT TERM
+collect
+while true; do
+    draw_dashboard
+    read -rsn1 key
+    case "$key" in
+        q|Q) show_cursor; clear_screen; echo "已退出 NiuziOS 控制台"; exit 0 ;;
+        r|R) collect ;;
+        1|2|3|4|5|6|7|8) run_action "$key"; collect ;;
+    esac
+done
