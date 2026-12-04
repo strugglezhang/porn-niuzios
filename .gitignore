@@ -11,3 +11,4 @@ build/keys/
 .DS_Store
 *.tmp
 *.log
+dist/
